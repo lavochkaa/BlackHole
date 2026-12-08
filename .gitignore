@@ -1,0 +1,14 @@
+# macOS
+.DS_Store
+
+# Build products and caches
+build/
+DerivedData/
+*.dSYM/
+*.dSYM.zip
+.build/
+.swiftpm/
+.cache/
+
+# Growing device log mirror (never push: hits the 100MB limit)
+logs/*.log
