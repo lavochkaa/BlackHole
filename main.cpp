@@ -9,6 +9,11 @@
 #include <vector>
 #include <glm/glm.hpp>
 #include <glm/geometric.hpp>
+#include <cmath>
+
+constexpr float secondsPerStep = 0.001f;
+constexpr float dPhi = -0.001f;
+constexpr int rayCount = 10;
 
 unsigned int compileShader(unsigned int type, const char *src) {
     unsigned int shader = glCreateShader(type);
@@ -54,9 +59,15 @@ void InitRayBuffers() {
     glBindVertexArray(rayVAO);
     glBindBuffer(GL_ARRAY_BUFFER, rayVBO);
 
-    glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 6, nullptr, GL_DYNAMIC_DRAW);
+    glVertexAttribPointer(
+        0,
+        2,                  // x, y
+        GL_FLOAT,
+        GL_FALSE,
+        sizeof(glm::vec2),
+        nullptr
+    );
 
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -64,54 +75,76 @@ void InitRayBuffers() {
 }
 
 struct Ray {
-    glm::vec3 origin;
-    glm::vec3 duration;
-    float currentLength = 0.0f;
-    float maxLength = 10.0f;
-    float speed = 1.0f;
+    float u; // 1 / r
+    float phi;
+    float v; // du / dphi
+    glm::vec3 color = {1.0f, 1.0f, 1.0f};
     bool active = false;
 
-    void startRay(glm::vec3 startPos, glm::vec3 dir) {
-        origin = startPos;
-        duration = glm::normalize(dir);
-        currentLength = 0.0f;
+    std::vector<glm::vec2> points;
+
+    void startRay(float startR, float startPhi, float startV) {
+        u = 1.0f / startR;
+        phi = startPhi;
+        v = startV;
+
+        points.clear();
+
+        points.push_back({
+            startR * std::cos(phi),
+            startR * std::sin(phi)
+        });
+
         active = true;
     };
 
-    void updateRay(float dt) {
+    void step(float dPhi, float rs) {
         if (!active) return;
 
-        currentLength += speed * dt;
-        if (currentLength >= maxLength) currentLength = maxLength;
+        float du = v * dPhi;
+        float dv = (-u + 1.5f * rs * u * u) * dPhi;
+
+        u += du;
+        v += dv;
+        phi += dPhi;
+
+        float r = 1.0f / u;
+        float x = r * std::cos(phi);
+        float y = r * std::sin(phi);
+        points.push_back({x, y});
+
+        if (std::abs(x) > 1.0f || std::abs(y) > 1) {
+            active = false;
+            color = {1.0f, 0.0f, 0.0f};
+        }
+        if (r <= rs) {
+            active = false;
+            color = {1.0f, 0.5f, 0.0f};
+        }
+        if (points.size() > 10000) active = false;
     }
 };
 
 void DrawRay (const Ray& ray, GLuint shaderProgram) {
-    if (!ray.active) return;
-
-    glm::vec3 currentEnd = ray.origin + ray.duration * ray.currentLength;
-
-    float vertices[6] = {
-        ray.origin.x, ray.origin.y, ray.origin.z,
-        currentEnd.x, currentEnd.y, currentEnd.z
-    };
-
-    glBindVertexArray(rayVAO);
-    glBindBuffer(GL_ARRAY_BUFFER, rayVBO);
-
-    glBufferSubData(
-        GL_ARRAY_BUFFER,
-        0,
-        sizeof(vertices),
-        vertices
-    );
+    if (ray.points.size() < 2) return;
 
     glUseProgram(shaderProgram);
     glUniform3f(
         glGetUniformLocation(shaderProgram, "objectColor"),
-        1.0f, 0.0f, 0.0f
+        ray.color.r, ray.color.g, ray.color.b
     );
-    glDrawArrays(GL_LINES, 0, 2);
+
+    glBindVertexArray(rayVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, rayVBO);
+
+    glBufferData(
+        GL_ARRAY_BUFFER,
+        ray.points.size() * sizeof(glm::vec2),
+        ray.points.data(),
+        GL_DYNAMIC_DRAW
+    );
+
+    glDrawArrays(GL_LINE_STRIP, 0, static_cast<GLsizei>(ray.points.size()));
 
     glBindVertexArray(0);
 }
@@ -169,15 +202,24 @@ int main() {
     int width;
     int height;
 
-    Ray ray;
-    ray.speed = 0.3f;
-    ray.maxLength = 1.8f;
-
-    ray.startRay(
-        glm::vec3(-0.9f, 0.5f, 0.0f),
-        glm::vec3(1.0f, -0.3f, 0.0f)
-    );
+    const float rs = 0.2f;
     float previousTime = glfwGetTime();
+    float accumulator = 0.0f;
+
+    std::vector<Ray> rays;
+    rays.reserve(rayCount);
+    for (float i = 0.0; i < rayCount; ++i) {
+        float t = i / static_cast<float>(rayCount - 1);
+        float startV = -2.0f + t * 1.5f;
+
+        rays.emplace_back();
+
+        rays.back().startRay(
+            0.9f,
+            2.6f,
+            startV
+        );
+    }
 
     InitRayBuffers();
     glfwGetFramebufferSize(window, &width, &height);
@@ -186,7 +228,7 @@ int main() {
     const auto circleVertices = generateCircleVertices(
         0.0f,
         0.0f,
-        0.5f,
+        rs,
         64,
         800.0f / 600.0f
     );
@@ -248,12 +290,19 @@ int main() {
         glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
 
-        // Ray prs delta time
         float currentTime = glfwGetTime();
         float dt = currentTime - previousTime;
         previousTime = currentTime;
 
-        ray.updateRay(dt);
+        accumulator += dt;
+
+        while (accumulator >= secondsPerStep) {
+            for (Ray& ray : rays) {
+                ray.step(dPhi, rs);
+            }
+
+            accumulator -= secondsPerStep;
+        }
 
         // Finaly draw circle
         glUseProgram(shaderProgram);
@@ -262,6 +311,7 @@ int main() {
             1.0f, 1.0f, 0.0f
         );
         glBindVertexArray(VAO);
+
         glDrawArrays(
             GL_TRIANGLE_FAN,
             0,
@@ -269,10 +319,12 @@ int main() {
         );
         
         // Finaly draw ray
-        DrawRay(
-            ray, 
-            shaderProgram
-        );
+        for (Ray& ray : rays) {
+            DrawRay(
+                ray, 
+                shaderProgram
+            );
+        };
 
         glfwSwapBuffers(window);
         glfwPollEvents();
