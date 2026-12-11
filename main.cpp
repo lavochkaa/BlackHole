@@ -1,5 +1,4 @@
 // =============================
-// == 180 lines sheer of hell ==
 // ==      OPENGL - SHIT      ==
 // =============================
 
@@ -8,6 +7,8 @@
 #include <iostream>
 #include <cmath>
 #include <vector>
+#include <glm/glm.hpp>
+#include <glm/geometric.hpp>
 
 unsigned int compileShader(unsigned int type, const char *src) {
     unsigned int shader = glCreateShader(type);
@@ -24,6 +25,17 @@ unsigned int compileShader(unsigned int type, const char *src) {
     return shader;
 }
 
+const char *fragmentShaderSrc = R"(
+#version 330 core
+
+uniform vec3 objectColor;
+out vec4 FragColor;
+
+void main() {
+    FragColor = vec4(objectColor, 1.0);
+}
+)";
+
 const char *vertexShaderSrc = R"(
 #version 330 core
 layout (location = 0) in vec2 aPos;
@@ -32,13 +44,77 @@ void main() {
 }
 )";
 
-const char *fragmentShaderSrc = R"(
-#version 330 core
-out vec4 FragColor;
-void main() {
-    FragColor = vec4(1.0, 0.0, 0.0, 1.0); // красный
+
+GLuint rayVAO, rayVBO;
+
+void InitRayBuffers() {
+    glGenVertexArrays(1, &rayVAO);
+    glGenBuffers(1, &rayVBO);
+
+    glBindVertexArray(rayVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, rayVBO);
+
+    glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 6, nullptr, GL_DYNAMIC_DRAW);
+
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(0);
+
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
 }
-)";
+
+struct Ray {
+    glm::vec3 origin;
+    glm::vec3 duration;
+    float currentLength = 0.0f;
+    float maxLength = 10.0f;
+    float speed = 1.0f;
+    bool active = false;
+
+    void startRay(glm::vec3 startPos, glm::vec3 dir) {
+        origin = startPos;
+        duration = glm::normalize(dir);
+        currentLength = 0.0f;
+        active = true;
+    };
+
+    void updateRay(float dt) {
+        if (!active) return;
+
+        currentLength += speed * dt;
+        if (currentLength >= maxLength) currentLength = maxLength;
+    }
+};
+
+void DrawRay (const Ray& ray, GLuint shaderProgram) {
+    if (!ray.active) return;
+
+    glm::vec3 currentEnd = ray.origin + ray.duration * ray.currentLength;
+
+    float vertices[6] = {
+        ray.origin.x, ray.origin.y, ray.origin.z,
+        currentEnd.x, currentEnd.y, currentEnd.z
+    };
+
+    glBindVertexArray(rayVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, rayVBO);
+
+    glBufferSubData(
+        GL_ARRAY_BUFFER,
+        0,
+        sizeof(vertices),
+        vertices
+    );
+
+    glUseProgram(shaderProgram);
+    glUniform3f(
+        glGetUniformLocation(shaderProgram, "objectColor"),
+        1.0f, 0.0f, 0.0f
+    );
+    glDrawArrays(GL_LINES, 0, 2);
+
+    glBindVertexArray(0);
+}
 
 std::vector<float> generateCircleVertices(
     float centerX,
@@ -93,6 +169,17 @@ int main() {
     int width;
     int height;
 
+    Ray ray;
+    ray.speed = 0.3f;
+    ray.maxLength = 1.8f;
+
+    ray.startRay(
+        glm::vec3(-0.9f, 0.5f, 0.0f),
+        glm::vec3(1.0f, -0.3f, 0.0f)
+    );
+    float previousTime = glfwGetTime();
+
+    InitRayBuffers();
     glfwGetFramebufferSize(window, &width, &height);
     glViewport(0, 0, width, height);
 
@@ -160,22 +247,44 @@ int main() {
     while (!glfwWindowShouldClose(window)) {
         glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
-        glUseProgram(shaderProgram);
-        glBindVertexArray(VAO);
+
+        // Ray prs delta time
+        float currentTime = glfwGetTime();
+        float dt = currentTime - previousTime;
+        previousTime = currentTime;
+
+        ray.updateRay(dt);
 
         // Finaly draw circle
+        glUseProgram(shaderProgram);
+        glUniform3f(
+            glGetUniformLocation(shaderProgram, "objectColor"),
+            1.0f, 1.0f, 0.0f
+        );
+        glBindVertexArray(VAO);
         glDrawArrays(
             GL_TRIANGLE_FAN,
             0,
             static_cast<int>(circleVertices.size() / 2)
+        );
+        
+        // Finaly draw ray
+        DrawRay(
+            ray, 
+            shaderProgram
         );
 
         glfwSwapBuffers(window);
         glfwPollEvents();
     }
 
+    // Clear memory
+    glDeleteBuffers(1, &rayVBO);
+    glDeleteVertexArrays(1, &rayVAO);
+
     glDeleteBuffers(1, &VBO);
     glDeleteVertexArrays(1, &VAO);
+
     glDeleteProgram(shaderProgram);
 
     glfwDestroyWindow(window);
