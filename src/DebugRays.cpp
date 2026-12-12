@@ -2,6 +2,8 @@
 // ==      OPENGL - SHIT      ==
 // =============================
 
+#include "ShaderProgram.hpp"
+
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 #include <iostream>
@@ -15,48 +17,6 @@ constexpr float secondsPerStep = 0.001f;
 constexpr float dPhi = -0.001f;
 constexpr int rayCount = 10;
 
-unsigned int compileShader(unsigned int type, const char *src) {
-    unsigned int shader = glCreateShader(type);
-    glShaderSource(shader, 1, &src, nullptr);
-    glCompileShader(shader);
-
-    int success;
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
-    if (!success) {
-        char log[512];
-        glGetShaderInfoLog(shader, 512, nullptr, log);
-        std::cerr << "Shader compile error: " << log << "\n";
-    }
-    return shader;
-}
-
-const char *fragmentShaderSrc = R"(
-#version 330 core
-
-uniform vec3 objectColor;
-out vec4 FragColor;
-
-void main() {
-    FragColor = vec4(objectColor, 1.0);
-}
-)";
-
-// without elips
-const char *vertexShaderSrc = R"(
-#version 330 core
-layout (location = 0) in vec2 aPos;
-uniform float aspectRatio;
-void main() {
-    gl_Position = vec4(
-        aPos.x / aspectRatio,
-        aPos.y,
-        0.0,
-        1.0
-    );
-}
-)";
-
-
 GLuint rayVAO, rayVBO;
 
 void InitRayBuffers() {
@@ -68,7 +28,7 @@ void InitRayBuffers() {
 
     glVertexAttribPointer(
         0,
-        2,                  // x, y
+        2, // x, y
         GL_FLOAT,
         GL_FALSE,
         sizeof(glm::vec2),
@@ -152,13 +112,15 @@ struct Ray {
     }
 };
 
-void DrawRay (const Ray& ray, GLuint shaderProgram) {
+void DrawRay(const Ray &ray, const ShaderProgram &shader) {
     if (ray.points.size() < 2) return;
 
-    glUseProgram(shaderProgram);
-    glUniform3f(
-        glGetUniformLocation(shaderProgram, "objectColor"),
-        ray.color.r, ray.color.g, ray.color.b
+    shader.use();
+    shader.setVec3(
+        "objectColor",
+        ray.color.r,
+        ray.color.g,
+        ray.color.b
     );
 
     glBindVertexArray(rayVAO);
@@ -171,7 +133,11 @@ void DrawRay (const Ray& ray, GLuint shaderProgram) {
         GL_DYNAMIC_DRAW
     );
 
-    glDrawArrays(GL_LINE_STRIP, 0, static_cast<GLsizei>(ray.points.size()));
+    glDrawArrays(
+        GL_LINE_STRIP,
+        0,
+        static_cast<GLsizei>(ray.points.size())
+    );
 
     glBindVertexArray(0);
 }
@@ -180,8 +146,8 @@ std::vector<float> generateCircleVertices(
     float centerX,
     float centerY,
     float radius,
-    int segments,
-    float aspectRatio)
+    int segments
+)
 {
     constexpr float pi = 3.14159265358979323846f;
 
@@ -212,7 +178,7 @@ int main() {
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Black Hole", nullptr, nullptr);
+    GLFWwindow *window = glfwCreateWindow(800, 600, "Black Hole", nullptr, nullptr);
     if (!window) {
         glfwTerminate();
         return -1;
@@ -256,122 +222,109 @@ int main() {
         0.0f,
         0.0f,
         rs,
-        64,
-        800.0f / 600.0f
+        64
     );
 
-    // Compile shaders
-    const unsigned int vertexShader = compileShader(GL_VERTEX_SHADER, vertexShaderSrc);
-
-    const unsigned int fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentShaderSrc);
-
-    // Connect shaders to programm
-    const unsigned int shaderProgram = glCreateProgram();
-
-    glAttachShader(shaderProgram, vertexShader);
-    glAttachShader(shaderProgram, fragmentShader);
-    glLinkProgram(shaderProgram);
-
-    glDeleteShader(vertexShader);
-    glDeleteShader(fragmentShader);
-
-    // Create buffers
-    unsigned int VAO;
-    unsigned int VBO;
-
-    glGenVertexArrays(1, &VAO);
-    glGenBuffers(1, &VBO);
-
-    glBindVertexArray(VAO);
-    glBindBuffer(GL_ARRAY_BUFFER, VBO);
-
-    glBufferData(
-        GL_ARRAY_BUFFER,
-        circleVertices.size() * sizeof(float),
-        circleVertices.data(),
-        GL_STATIC_DRAW
-    );
-
-    glVertexAttribPointer(
-        0,
-        2,
-        GL_FLOAT,
-        GL_FALSE,
-        2 * sizeof(float),
-        nullptr
-    );
-
-    glEnableVertexAttribArray(0);
-
-    const float aspectRatio = 800.0f / 600.0f;
-
-    generateCircleVertices(
-        0.0f,
-        0.0f,
-        1.0f,
-        64,
-        aspectRatio
-    );
-
-    while (!glfwWindowShouldClose(window)) {
-        glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-
-        glUseProgram(shaderProgram);
-
-        glUniform1f(
-            glGetUniformLocation(shaderProgram, "aspectRatio"),
-            static_cast<float>(width) / height
+    {
+        ShaderProgram shader(
+            "shaders/debug_rays.vert",
+            "shaders/debug_rays.frag"
         );
 
-        float currentTime = glfwGetTime();
-        float dt = currentTime - previousTime;
-        previousTime = currentTime;
+        // Create buffers
+        unsigned int VAO;
+        unsigned int VBO;
 
-        accumulator += dt;
+        glGenVertexArrays(1, &VAO);
+        glGenBuffers(1, &VBO);
 
-        while (accumulator >= secondsPerStep) {
-            for (Ray& ray : rays) {
-                ray.step(dPhi, rs);
+        glBindVertexArray(VAO);
+        glBindBuffer(GL_ARRAY_BUFFER, VBO);
+
+        glBufferData(
+            GL_ARRAY_BUFFER,
+            circleVertices.size() * sizeof(float),
+            circleVertices.data(),
+            GL_STATIC_DRAW
+        );
+
+        glVertexAttribPointer(
+            0,
+            2,
+            GL_FLOAT,
+            GL_FALSE,
+            2 * sizeof(float),
+            nullptr
+        );
+
+        glEnableVertexAttribArray(0);
+
+        generateCircleVertices(
+            0.0f,
+            0.0f,
+            1.0f,
+            64
+        );
+
+        while (!glfwWindowShouldClose(window)) {
+            glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+
+            shader.use();
+            shader.setFloat(
+                "aspectRatio",
+                static_cast<float>(width) / height
+            );
+
+            float currentTime = glfwGetTime();
+            float dt = currentTime - previousTime;
+            previousTime = currentTime;
+
+            accumulator += dt;
+
+            while (accumulator >= secondsPerStep) {
+                for (Ray &ray : rays) {
+                    ray.step(dPhi, rs);
+                }
+
+                accumulator -= secondsPerStep;
             }
 
-            accumulator -= secondsPerStep;
+            // Finaly draw circle
+            shader.use();
+            shader.setVec3(
+                "objectColor",
+                1.0f,
+                1.0f,
+                0.0f
+            );
+
+            glBindVertexArray(VAO);
+
+            glDrawArrays(
+                GL_TRIANGLE_FAN,
+                0,
+                static_cast<int>(circleVertices.size() / 2)
+            );
+
+            // Finaly draw ray
+            for (Ray &ray : rays) {
+                DrawRay(
+                    ray,
+                    shader);
+            };
+
+            glfwSwapBuffers(window);
+            glfwPollEvents();
         }
 
-        // Finaly draw circle
-        glUseProgram(shaderProgram);
-        glUniform3f(
-            glGetUniformLocation(shaderProgram, "objectColor"),
-            1.0f, 1.0f, 0.0f
-        );
-        glBindVertexArray(VAO);
+        // Clear memory
+        glDeleteBuffers(1, &rayVBO);
+        glDeleteVertexArrays(1, &rayVAO);
 
-        glDrawArrays(
-            GL_TRIANGLE_FAN,
-            0,
-            static_cast<int>(circleVertices.size() / 2)
-        );
-        
-        // Finaly draw ray
-        for (Ray& ray : rays) {
-            DrawRay(
-                ray, 
-                shaderProgram
-            );
-        };
-
-        glfwSwapBuffers(window);
-        glfwPollEvents();
+        glDeleteBuffers(1, &VBO);
+        glDeleteVertexArrays(1, &VAO);
     }
-
-    // Clear memory
-    glDeleteBuffers(1, &rayVBO);
-    glDeleteVertexArrays(1, &rayVAO);
-
-    glDeleteBuffers(1, &VBO);
-    glDeleteVertexArrays(1, &VAO);
-
-    glDeleteProgram(shaderProgram);
 
     glfwDestroyWindow(window);
     glfwTerminate();
