@@ -6,7 +6,7 @@ LDLIBS := $(shell pkg-config --libs glfw3 glew glm) -framework OpenGL
 
 TARGET := build/DebugRays
 SOURCES := \
-	src/main.cpp \
+	src/DebugRays.cpp \
 	src/ShaderProgram.cpp
 
 all: $(TARGET)
