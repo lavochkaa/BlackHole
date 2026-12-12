@@ -41,11 +41,18 @@ void main() {
 }
 )";
 
+// without elips
 const char *vertexShaderSrc = R"(
 #version 330 core
 layout (location = 0) in vec2 aPos;
+uniform float aspectRatio;
 void main() {
-    gl_Position = vec4(aPos, 0.0, 1.0);
+    gl_Position = vec4(
+        aPos.x / aspectRatio,
+        aPos.y,
+        0.0,
+        1.0
+    );
 }
 )";
 
@@ -98,15 +105,35 @@ struct Ray {
         active = true;
     };
 
-    void step(float dPhi, float rs) {
+    void step(float dphi, float rs) {
         if (!active) return;
 
-        float du = v * dPhi;
-        float dv = (-u + 1.5f * rs * u * u) * dPhi;
+        auto acceleration = [rs](float currentU) {
+            return -currentU + 1.5f * rs * currentU * currentU;
+        };
+        float k1u = v;
+        float k1v = acceleration(u);
 
-        u += du;
-        v += dv;
-        phi += dPhi;
+        float k2u = v + 0.5f * dphi * k1v;
+        float k2v = acceleration(u + 0.5f * dphi * k1u);
+
+        float k3u = v + 0.5f * dphi * k2v;
+        float k3v = acceleration(u + 0.5f * dphi * k2u);
+
+        float k4u = v + dphi * k3v;
+        float k4v = acceleration(u + dphi * k3u);
+
+        u += dphi / 6.0f * (k1u + 2.0f * k2u + 2.0f * k3u + k4u);
+
+        v += dphi / 6.0f * (k1v + 2.0f * k2v + 2.0f * k3v + k4v);
+
+        phi += dphi;
+
+        if (u <= 0.0f || !std::isfinite(u)) {
+            active = false;
+            color = {1.0f, 0.0f, 0.0f};
+            return;
+        }
 
         float r = 1.0f / u;
         float x = r * std::cos(phi);
@@ -167,7 +194,7 @@ std::vector<float> generateCircleVertices(
     for (int i = 0; i <= segments; ++i) {
         const float angle = 2.0f * pi * static_cast<float>(i) / static_cast<float>(segments);
 
-        const float x = centerX + (radius * std::cos(angle)) / aspectRatio;
+        const float x = centerX + radius * std::cos(angle);
         const float y = centerY + radius * std::sin(angle);
 
         vertices.push_back(x);
@@ -208,8 +235,8 @@ int main() {
 
     std::vector<Ray> rays;
     rays.reserve(rayCount);
-    for (float i = 0.0; i < rayCount; ++i) {
-        float t = i / static_cast<float>(rayCount - 1);
+    for (int i = 0; i < rayCount; ++i) {
+        float t = static_cast<float>(i) / static_cast<float>(rayCount - 1);
         float startV = -2.0f + t * 1.5f;
 
         rays.emplace_back();
@@ -289,6 +316,13 @@ int main() {
     while (!glfwWindowShouldClose(window)) {
         glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
+
+        glUseProgram(shaderProgram);
+
+        glUniform1f(
+            glGetUniformLocation(shaderProgram, "aspectRatio"),
+            static_cast<float>(width) / height
+        );
 
         float currentTime = glfwGetTime();
         float dt = currentTime - previousTime;
