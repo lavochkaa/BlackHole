@@ -15,6 +15,7 @@ COMMON_SOURCES := \
 APP_SOURCES := \
 	src/main.cpp \
 	src/FullscreenRenderer.cpp \
+	src/OrbitCamera.cpp \
 	$(COMMON_SOURCES)
 
 DEBUG_SOURCES := \
@@ -23,6 +24,7 @@ DEBUG_SOURCES := \
 
 APP_HEADERS := \
 	src/FullscreenRenderer.hpp \
+	src/OrbitCamera.hpp \
 	src/ShaderProgram.hpp
 
 DEBUG_HEADERS := \

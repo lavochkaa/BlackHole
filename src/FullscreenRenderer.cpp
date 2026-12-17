@@ -21,7 +21,10 @@ FullscreenRenderer::~FullscreenRenderer() {
 void FullscreenRenderer::draw(
     int width,
     int height,
-    float schwarzschildRadius
+    float schwarzschildRadius,
+    const glm::vec3& cameraPosition,
+    float fieldOfViewDegrees,
+    float elapsedTimeSeconds
 ) {
     if (width <= 0 || height <= 0) {
         return;
@@ -42,6 +45,23 @@ void FullscreenRenderer::draw(
     shader_.setFloat(
         "schwarzschildRadius",
         schwarzschildRadius
+    );
+
+    shader_.setVec3(
+        "cameraPosition",
+        cameraPosition.x,
+        cameraPosition.y,
+        cameraPosition.z
+    );
+
+    shader_.setFloat(
+        "fieldOfViewDegrees",
+        fieldOfViewDegrees
+    );
+
+    shader_.setFloat(
+        "elapsedTimeSeconds",
+        elapsedTimeSeconds
     );
 
     glBindVertexArray(vao_);

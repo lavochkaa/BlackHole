@@ -1,4 +1,5 @@
 #include "FullscreenRenderer.hpp"
+#include "OrbitCamera.hpp"
 
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
@@ -41,7 +42,7 @@ int main() {
     );
 
     if (window == nullptr) {
-        std::cerr << "Failed init window\n";
+        std::cerr << "Failed to create GLFW window\n";
         glfwTerminate();
         return -1;
     }
@@ -68,7 +69,13 @@ int main() {
             "shaders/blackhole.frag"
         );
 
-        constexpr float schwarzschildRadius = 0.2f;
+        constexpr float schwarzschildRadius = 1.0f;
+        OrbitCamera camera;
+        double previousTime = glfwGetTime();
+
+        std::cout
+            << "Controls: drag with left mouse or use WASD/arrows to orbit, "
+            << "Q/E to zoom, R to reset, Esc to exit.\n";
 
         while (!glfwWindowShouldClose(window)) {
             if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
@@ -95,10 +102,21 @@ int main() {
 
             glClear(GL_COLOR_BUFFER_BIT);
 
+            const double currentTime = glfwGetTime();
+            const float deltaTime = static_cast<float>(
+                currentTime - previousTime
+            );
+            previousTime = currentTime;
+
+            camera.update(window, deltaTime);
+
             renderer.draw(
                 width,
                 height,
-                schwarzschildRadius
+                schwarzschildRadius,
+                camera.position(),
+                camera.fieldOfViewDegrees(),
+                static_cast<float>(currentTime)
             );
 
             glfwSwapBuffers(window);

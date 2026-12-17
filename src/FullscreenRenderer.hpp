@@ -3,10 +3,11 @@
 #include "ShaderProgram.hpp"
 
 #include <GL/glew.h>
+#include <glm/vec3.hpp>
 #include <string>
 
 class FullscreenRenderer {
-    public:
+public:
     FullscreenRenderer(
         const std::string& vertexShaderPath,
         const std::string& fragmentShaderPath
@@ -21,10 +22,13 @@ class FullscreenRenderer {
     void draw(
         int width,
         int height,
-        float schwarzschildRadius
+        float schwarzschildRadius,
+        const glm::vec3& cameraPosition,
+        float fieldOfViewDegrees,
+        float elapsedTimeSeconds
     );
 
-    private:
+private:
     ShaderProgram shader_;
     GLuint vao_ = 0;
 };
