@@ -71,10 +71,6 @@ make debug
 ./build/DebugRays
 ```
 
-<p align="center">
-  <img src="assets/blackhole.gif" width="450" alt="Light ray trajectories in the 2D debug view"/>
-</p>
-
 ## Model limitations
 
 The black hole has no spin. The disk is geometrically thin and uses a
