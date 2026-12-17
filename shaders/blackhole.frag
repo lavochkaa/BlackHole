@@ -13,11 +13,8 @@ out vec4 FragColor;
 
 const float PI = 3.14159265358979323846;
 const float TWO_PI = 2.0 * PI;
-const float PHI_STEP = 0.02;
+const float PHI_STEP = 0.035;
 const int MAX_STEPS = 480;
-const int MATERIAL_SKY = 0;
-const int MATERIAL_HORIZON = 1;
-const int MATERIAL_DISK = 2;
 const float DISK_INNER_RADIUS_RS = 3.0;
 const float DISK_OUTER_RADIUS_RS = 9.0;
 
@@ -25,205 +22,21 @@ float acceleration(float u, float rs) {
     return -u + 1.5 * rs * u * u;
 }
 
-void rk4Step(inout float u, inout float v, float rs) {
+void rk4Step(inout float u, inout float v, float rs, float h) {
     float k1u = v;
     float k1v = acceleration(u, rs);
 
-    float k2u = v + 0.5 * PHI_STEP * k1v;
-    float k2v = acceleration(u + 0.5 * PHI_STEP * k1u, rs);
+    float k2u = v + 0.5 * h * k1v;
+    float k2v = acceleration(u + 0.5 * h * k1u, rs);
 
-    float k3u = v + 0.5 * PHI_STEP * k2v;
-    float k3v = acceleration(u + 0.5 * PHI_STEP * k2u, rs);
+    float k3u = v + 0.5 * h * k2v;
+    float k3v = acceleration(u + 0.5 * h * k2u, rs);
 
-    float k4u = v + PHI_STEP * k3v;
-    float k4v = acceleration(u + PHI_STEP * k3u, rs);
+    float k4u = v + h * k3v;
+    float k4v = acceleration(u + h * k3u, rs);
 
-    u += PHI_STEP / 6.0 * (k1u + 2.0 * k2u + 2.0 * k3u + k4u);
-    v += PHI_STEP / 6.0 * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
-}
-
-vec3 accretionHazeEmission(vec3 position, float rs) {
-    float sphericalRadius = length(position);
-    float cylindricalRadius = length(position.xz);
-    float height = abs(position.y);
-
-    float innerFade = smoothstep(
-        1.35 * rs,
-        2.4 * rs,
-        sphericalRadius
-    );
-    float outerFade = 1.0 - smoothstep(
-        8.0 * rs,
-        12.5 * rs,
-        cylindricalRadius
-    );
-    float scaleHeight = 0.55 * rs +
-        0.045 * cylindricalRadius;
-    float verticalDensity = exp(-height / scaleHeight);
-    float radialDensity = exp(
-        -0.11 * max(cylindricalRadius / rs - 2.0, 0.0)
-    );
-
-    float density = innerFade * outerFade *
-        verticalDensity * radialDensity;
-    float radialMix = clamp(
-        (cylindricalRadius / rs - 2.0) / 9.0,
-        0.0,
-        1.0
-    );
-    vec3 emissionColor = mix(
-        vec3(1.0, 0.52, 0.16),
-        vec3(0.52, 0.045, 0.008),
-        radialMix
-    );
-
-    return density * emissionColor;
-}
-
-int traceGeodesic(
-    vec3 rayDirection,
-    float rs,
-    out vec3 exitDirection,
-    out vec3 diskPosition,
-    out vec3 diskPhotonDirection,
-    out vec3 hazeColor,
-    out float hazeOpacity,
-    out float closestRadius
-) {
-    float cameraRadius = length(cameraPosition);
-    vec3 radialBasis = cameraPosition / cameraRadius;
-
-    float radialComponent = dot(rayDirection, radialBasis);
-    vec3 tangentVector = rayDirection - radialComponent * radialBasis;
-    float tangentialComponent = length(tangentVector);
-
-    closestRadius = cameraRadius;
-    diskPosition = vec3(0.0);
-    diskPhotonDirection = vec3(0.0);
-    hazeColor = vec3(0.0);
-    hazeOpacity = 0.0;
-
-    if (tangentialComponent < 0.00001) {
-        exitDirection = rayDirection;
-        return radialComponent < 0.0
-            ? MATERIAL_HORIZON
-            : MATERIAL_SKY;
-    }
-
-    vec3 tangentBasis = tangentVector / tangentialComponent;
-
-    float u = 1.0 / cameraRadius;
-    float lapse = max(1.0 - rs / cameraRadius, 0.000001);
-    float impactParameter =
-        cameraRadius * tangentialComponent / sqrt(lapse);
-
-    float initialSlopeSquared =
-        1.0 / (impactParameter * impactParameter) -
-        u * u +
-        rs * u * u * u;
-
-    float v = sqrt(max(initialSlopeSquared, 0.0));
-    if (radialComponent > 0.0) {
-        v = -v;
-    }
-
-    float phi = 0.0;
-    vec3 previousPosition = cameraPosition;
-
-    for (int step = 0; step < MAX_STEPS; ++step) {
-        float previousU = u;
-        float previousPhi = phi;
-
-        rk4Step(u, v, rs);
-        phi += PHI_STEP;
-
-        if (u <= 0.0) {
-            float denominator = max(previousU - u, 0.000001);
-            float fraction = clamp(previousU / denominator, 0.0, 1.0);
-            float escapePhi = mix(previousPhi, phi, fraction);
-
-            exitDirection = normalize(
-                cos(escapePhi) * radialBasis +
-                sin(escapePhi) * tangentBasis
-            );
-            return MATERIAL_SKY;
-        }
-
-        if (u > 10000.0 || abs(v) > 10000.0) {
-            return MATERIAL_HORIZON;
-        }
-
-        float radius = 1.0 / u;
-        closestRadius = min(closestRadius, radius);
-
-        vec3 positionDirection =
-            cos(phi) * radialBasis +
-            sin(phi) * tangentBasis;
-        vec3 currentPosition = radius * positionDirection;
-
-        float segmentLength = min(
-            length(currentPosition - previousPosition),
-            0.45 * rs
-        );
-        vec3 localEmission = accretionHazeEmission(
-            0.5 * (previousPosition + currentPosition),
-            rs
-        );
-        float localDensity = max(
-            max(localEmission.r, localEmission.g),
-            localEmission.b
-        );
-        float stepOpacity = 1.0 - exp(
-            -0.075 * localDensity * segmentLength / rs
-        );
-        float remainingLight = 1.0 - hazeOpacity;
-
-        hazeColor += remainingLight * localEmission *
-            stepOpacity * 0.58;
-        hazeOpacity += remainingLight * stepOpacity;
-
-        bool crossesDisk =
-            (previousPosition.y > 0.0 && currentPosition.y <= 0.0) ||
-            (previousPosition.y < 0.0 && currentPosition.y >= 0.0);
-
-        if (crossesDisk) {
-            float heightDifference =
-                previousPosition.y - currentPosition.y;
-            float fraction = clamp(
-                previousPosition.y / heightDifference,
-                0.0,
-                1.0
-            );
-
-            vec3 hitPosition = mix(
-                previousPosition,
-                currentPosition,
-                fraction
-            );
-            float diskRadius = length(hitPosition.xz);
-            // For a Schwarzschild black hole the innermost stable circular
-            // orbit (ISCO) is at 3 Schwarzschild radii.
-            float innerRadius = DISK_INNER_RADIUS_RS * rs;
-            float outerRadius = DISK_OUTER_RADIUS_RS * rs;
-
-            if (diskRadius >= innerRadius &&
-                diskRadius <= outerRadius) {
-                diskPosition = hitPosition;
-                diskPhotonDirection = normalize(
-                    previousPosition - currentPosition
-                );
-                return MATERIAL_DISK;
-            }
-        }
-
-        if (radius <= rs) {
-            return MATERIAL_HORIZON;
-        }
-
-        previousPosition = currentPosition;
-    }
-
-    return MATERIAL_HORIZON;
+    u += h / 6.0 * (k1u + 2.0 * k2u + 2.0 * k3u + k4u);
+    v += h / 6.0 * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
 }
 
 float hash21(vec2 value) {
@@ -249,6 +62,35 @@ float noise21(vec2 value) {
     );
 }
 
+// Distort the gas in its own orbital plane so the wisps follow the disk.
+vec2 flowCoordinates(vec2 p, float speed) {
+    float a = speed * elapsedTimeSeconds;
+    return mat2(cos(a), sin(a), -sin(a), cos(a)) * p;
+}
+
+// gas.rgb stores emitted light, gas.a is the remaining transmittance.
+void integrateHaze(vec3 start, vec3 end, inout vec4 gas) {
+    vec3 p = 0.5 * (start + end); // in Schwarzschild radii
+    float r = length(p.xz);
+    if (r < 2.4 || r > 10.0 || abs(p.y) > 2.0) return;
+
+    float envelope = smoothstep(2.4, 3.35, r) * (1.0 - smoothstep(7.4, 10.0, r));
+    vec2 flow = flowCoordinates(p.xz, 0.12);
+    float eddy = noise21(flow * 0.95 + p.y * vec2(0.7, -1.5));
+    float wisp = noise21(flow * 2.3 + vec2(eddy, 3.2 * p.y));
+    float height = abs(p.y) / (0.085 + 0.014 * r);
+    // Keep a narrow bright core with a fainter, uneven atmosphere above it.
+    float core = exp(-height * height);
+    float veil = exp(-height * (1.10 - 0.45 * eddy - 0.22 * wisp));
+    float density = envelope * (0.65 * core + 0.35 * veil) *
+                    (0.15 + 2.0 * eddy * wisp) * (1.0 - smoothstep(1.6, 2.0, abs(p.y)));
+    float opacity = 1.0 - exp(-0.17 * density * length(end - start));
+    vec3 glow = mix(vec3(1.0, 0.45, 0.15), vec3(0.37, 0.097, 0.032),
+                    smoothstep(3.0, 9.5, r));
+    gas.rgb += gas.a * opacity * glow;
+    gas.a *= 1.0 - opacity;
+}
+
 vec2 directionToSkyUv(vec3 direction) {
     float longitude = atan(direction.z, direction.x) / TWO_PI + 0.5;
     float latitude = asin(clamp(direction.y, -1.0, 1.0)) / PI + 0.5;
@@ -260,8 +102,8 @@ vec3 proceduralSky(vec3 direction) {
 
     float verticalGradient = 0.5 + 0.5 * direction.y;
     vec3 color = mix(
-        vec3(0.004, 0.006, 0.018),
-        vec3(0.018, 0.035, 0.085),
+        vec3(0.0004, 0.00065, 0.0014),
+        vec3(0.0016, 0.0024, 0.005),
         verticalGradient
     );
 
@@ -272,14 +114,14 @@ vec3 proceduralSky(vec3 direction) {
     );
     float galacticCloud = noise21(uv * vec2(18.0, 9.0));
     color += galacticBand * mix(0.45, 1.25, galacticCloud) *
-        vec3(0.07, 0.045, 0.11);
+        vec3(0.005, 0.004, 0.008);
 
     vec2 starCoordinate = uv * vec2(720.0, 360.0);
     vec2 starCell = floor(starCoordinate);
     vec2 starLocal = fract(starCoordinate) - 0.5;
     float starSeed = hash21(starCell);
     float star = step(0.993, starSeed) *
-                 smoothstep(0.11, 0.0, length(starLocal));
+                 (1.0 - smoothstep(0.0, 0.16, length(starLocal)));
 
     float starTemperature = hash21(starCell + 17.0);
     vec3 starColor = mix(
@@ -333,40 +175,16 @@ vec3 accretionDisk(
         1.0
     );
 
-    float azimuth = atan(position.z, position.x);
-    float flowAngle = 0.16 * elapsedTimeSeconds;
-    mat2 flowRotation = mat2(
-        cos(flowAngle), -sin(flowAngle),
-        sin(flowAngle), cos(flowAngle)
-    );
-    vec2 flowPosition = flowRotation * position.xz / rs;
-    float broadNoise = noise21(flowPosition * 1.45);
-    float fineNoise = noise21(
-        flowPosition * 4.8 + vec2(7.3, 2.1)
-    );
-    float turbulence =
-        0.55 +
-        0.30 * broadNoise +
-        0.15 * fineNoise;
-
-    float innerFade = smoothstep(
-        innerRadius,
-        innerRadius + 0.25 * rs,
-        radius
-    );
-    float outerFade = 1.0 - smoothstep(
-        outerRadius - 0.9 * rs,
-        outerRadius,
-        radius
-    );
-    float spiral = sin(
-        7.0 * azimuth +
-        9.5 * radius / rs -
-        0.75 * elapsedTimeSeconds
-    );
-    float ringStructure = 0.78 +
-        0.13 * sin(10.0 * radius / rs) +
-        0.09 * spiral;
+    // Stretch noise into fine orbiting filaments without an azimuth seam.
+    float r = radius / rs;
+    vec2 flow = flowCoordinates(position.xz / rs, 0.16);
+    float eddy = noise21(flow * 1.6);
+    float warp = r + 0.07 * (eddy - 0.5) + 0.035 * noise21(flow * 4.0);
+    float bands = noise21(vec2(warp * 4.5, flow.x * 0.55));
+    float strands = noise21(vec2(warp * 16.0, flow.y * 1.7));
+    float grain = noise21(flow * 12.0);
+    float structure = 0.26 * eddy + 0.35 * bands + 0.25 * strands + 0.14 * grain;
+    float turbulence = exp2(4.5 * (structure - 0.5));
 
     float heat = pow(1.0 - radialPosition, 0.55);
 
@@ -401,23 +219,84 @@ vec3 accretionDisk(
 
     float emittedTemperature = mix(
         1800.0,
-        10500.0,
+        7700.0,
         heat * heat
     );
     vec3 color = approximateBlackbody(
         emittedTemperature * observedShift
     );
 
-    float emissivity = mix(0.45, 2.8, heat * heat);
+    float emissivity = mix(0.135, 1.65, heat * heat);
     float observedBrightness = pow(
         clamp(observedShift, 0.2, 2.2),
         3.0
     );
 
     color *= emissivity * observedBrightness;
-    color *= innerFade * outerFade * ringStructure * turbulence;
+    color *= turbulence;
 
     return color;
+}
+
+vec3 traceGeodesic(vec3 rayDirection, float rs) {
+    float cameraRadius = length(cameraPosition);
+    vec3 radial = cameraPosition / cameraRadius;
+    float radialComponent = dot(rayDirection, radial);
+    vec3 tangent = rayDirection - radialComponent * radial;
+    float tangentialComponent = length(tangent);
+    vec4 gas = vec4(0.0, 0.0, 0.0, 1.0);
+
+    // The central ray has no orbital angle. Sample its foreground gas directly.
+    if (tangentialComponent < 0.00001) {
+        float r = min(cameraRadius / rs, 11.0);
+        for (; r > 1.0; r -= 0.25) {
+            integrateHaze(r * radial, (r - 0.25) * radial, gas);
+        }
+        return gas.rgb;
+    }
+
+    tangent /= tangentialComponent;
+    float u = 1.0 / cameraRadius;
+    // Initial du/dphi for a static observer at cameraRadius.
+    float v = -radialComponent * sqrt(1.0 - rs * u) * u / tangentialComponent;
+    float phi = 0.0;
+    vec3 previous = cameraPosition / rs;
+
+    for (int step = 0; step < MAX_STEPS; ++step) {
+        // Limit radial travel through the gas, even for near-radial rays.
+        float du = max(0.0025, 0.28 * rs * rs * u * u) / rs;
+        float h = min(PHI_STEP, du / max(abs(v), 1e-6));
+        float previousU = u;
+        rk4Step(u, v, rs, h);
+        if (u <= 0.0) {
+            float exitPhi = phi + h * previousU / (previousU - u);
+            vec3 direction = normalize(cos(exitPhi) * radial + sin(exitPhi) * tangent);
+            return gas.rgb + gas.a * proceduralSky(direction);
+        }
+
+        phi += h;
+        vec3 current = (cos(phi) * radial + sin(phi) * tangent) / (rs * u);
+        if ((previous.y > 0.0 && current.y <= 0.0) ||
+            (previous.y < 0.0 && current.y >= 0.0)) {
+            float fraction = previous.y / (previous.y - current.y);
+            vec3 hit = mix(previous, current, fraction);
+            float r = length(hit.xz);
+            if (r >= DISK_INNER_RADIUS_RS && r <= DISK_OUTER_RADIUS_RS) {
+                integrateHaze(previous, hit, gas);
+                float coverage = smoothstep(DISK_INNER_RADIUS_RS, DISK_INNER_RADIUS_RS + 0.12, r)
+                    * (1.0 - smoothstep(DISK_OUTER_RADIUS_RS - 0.45, DISK_OUTER_RADIUS_RS, r));
+                vec3 light = accretionDisk(hit * rs, normalize(previous - current), rs);
+                gas.rgb += gas.a * coverage * light;
+                gas.a *= 1.0 - coverage;
+                if (gas.a < 0.001) return gas.rgb;
+                previous = hit;
+            }
+        }
+        integrateHaze(previous, current, gas);
+        if (u * rs >= 1.0) break;
+        previous = current;
+    }
+    return gas.rgb;
 }
 
 void main() {
@@ -439,42 +318,29 @@ void main() {
         ndc.y * focalScale * up
     );
 
-    vec3 exitDirection = rayDirection;
-    vec3 diskPosition = vec3(0.0);
-    vec3 diskPhotonDirection = vec3(0.0);
-    vec3 hazeColor = vec3(0.0);
-    float hazeOpacity = 0.0;
-    float closestRadius = length(cameraPosition);
-    int material = traceGeodesic(
-        rayDirection,
-        schwarzschildRadius,
-        exitDirection,
-        diskPosition,
-        diskPhotonDirection,
-        hazeColor,
-        hazeOpacity,
-        closestRadius
-    );
-
+    // Resolve subpixel images close to the critical impact parameter.
+    float radius = length(cameraPosition);
+    float criticalSin = 1.5 * sqrt(3.0) * schwarzschildRadius
+        * sqrt(1.0 - schwarzschildRadius / radius) / radius;
+    float criticalNdc = criticalSin / (focalScale * sqrt(1.0 - criticalSin * criticalSin));
     vec3 color = vec3(0.0);
-
-    if (material == MATERIAL_SKY) {
-        color = proceduralSky(exitDirection);
-    } else if (material == MATERIAL_DISK) {
-        color = accretionDisk(
-            diskPosition,
-            diskPhotonDirection,
-            schwarzschildRadius
+    if (abs(length(ndc) - criticalNdc) < 5.0 / screenHeight) {
+        const vec2 offsets[4] = vec2[4](
+            vec2(-1.5, 0.5), vec2(0.5, 1.5), vec2(1.5, -0.5), vec2(-0.5, -1.5)
         );
+        for (int i = 0; i < 4; ++i) {
+            vec2 sampleNdc = ndc + offsets[i] * (0.5 / screenHeight);
+            vec3 ray = normalize(forward + focalScale * (sampleNdc.x * right + sampleNdc.y * up));
+            color += 0.25 * traceGeodesic(ray, schwarzschildRadius);
+        }
+    } else {
+        color = traceGeodesic(rayDirection, schwarzschildRadius);
     }
-
-    color *= 1.0 - 0.42 * hazeOpacity;
-    color += hazeColor;
 
     float vignette = 1.0 - 0.16 * dot(ndc, ndc);
     color *= max(vignette, 0.65);
 
-    color = vec3(1.0) - exp(-1.25 * color);
+    color = 1.4 * color / (1.0 + 1.4 * color);
     color = pow(color, vec3(1.0 / 2.2));
 
     FragColor = vec4(color, 1.0);
