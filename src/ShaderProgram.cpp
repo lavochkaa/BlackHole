@@ -171,6 +171,14 @@ void ShaderProgram::use() const {
     glUseProgram(id_);
 }
 
+void ShaderProgram::setInt(const char* name, int value) const {
+    glUniform1i(glGetUniformLocation(id_, name), value);
+}
+
+void ShaderProgram::setVec2(const char* name, float x, float y) const {
+    glUniform2f(glGetUniformLocation(id_, name), x, y);
+}
+
 void ShaderProgram::setFloat(
     const char* name,
     float value
