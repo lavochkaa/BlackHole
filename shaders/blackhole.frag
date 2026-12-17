@@ -42,12 +42,52 @@ void rk4Step(inout float u, inout float v, float rs) {
     v += PHI_STEP / 6.0 * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
 }
 
+vec3 accretionHazeEmission(vec3 position, float rs) {
+    float sphericalRadius = length(position);
+    float cylindricalRadius = length(position.xz);
+    float height = abs(position.y);
+
+    float innerFade = smoothstep(
+        1.35 * rs,
+        2.4 * rs,
+        sphericalRadius
+    );
+    float outerFade = 1.0 - smoothstep(
+        8.0 * rs,
+        12.5 * rs,
+        cylindricalRadius
+    );
+    float scaleHeight = 0.55 * rs +
+        0.045 * cylindricalRadius;
+    float verticalDensity = exp(-height / scaleHeight);
+    float radialDensity = exp(
+        -0.11 * max(cylindricalRadius / rs - 2.0, 0.0)
+    );
+
+    float density = innerFade * outerFade *
+        verticalDensity * radialDensity;
+    float radialMix = clamp(
+        (cylindricalRadius / rs - 2.0) / 9.0,
+        0.0,
+        1.0
+    );
+    vec3 emissionColor = mix(
+        vec3(1.0, 0.52, 0.16),
+        vec3(0.52, 0.045, 0.008),
+        radialMix
+    );
+
+    return density * emissionColor;
+}
+
 int traceGeodesic(
     vec3 rayDirection,
     float rs,
     out vec3 exitDirection,
     out vec3 diskPosition,
     out vec3 diskPhotonDirection,
+    out vec3 hazeColor,
+    out float hazeOpacity,
     out float closestRadius
 ) {
     float cameraRadius = length(cameraPosition);
@@ -60,6 +100,8 @@ int traceGeodesic(
     closestRadius = cameraRadius;
     diskPosition = vec3(0.0);
     diskPhotonDirection = vec3(0.0);
+    hazeColor = vec3(0.0);
+    hazeOpacity = 0.0;
 
     if (tangentialComponent < 0.00001) {
         exitDirection = rayDirection;
@@ -119,6 +161,27 @@ int traceGeodesic(
             sin(phi) * tangentBasis;
         vec3 currentPosition = radius * positionDirection;
 
+        float segmentLength = min(
+            length(currentPosition - previousPosition),
+            0.45 * rs
+        );
+        vec3 localEmission = accretionHazeEmission(
+            0.5 * (previousPosition + currentPosition),
+            rs
+        );
+        float localDensity = max(
+            max(localEmission.r, localEmission.g),
+            localEmission.b
+        );
+        float stepOpacity = 1.0 - exp(
+            -0.075 * localDensity * segmentLength / rs
+        );
+        float remainingLight = 1.0 - hazeOpacity;
+
+        hazeColor += remainingLight * localEmission *
+            stepOpacity * 0.58;
+        hazeOpacity += remainingLight * stepOpacity;
+
         bool crossesDisk =
             (previousPosition.y > 0.0 && currentPosition.y <= 0.0) ||
             (previousPosition.y < 0.0 && currentPosition.y >= 0.0);
@@ -169,6 +232,23 @@ float hash21(vec2 value) {
     return fract(value.x * value.y);
 }
 
+float noise21(vec2 value) {
+    vec2 cell = floor(value);
+    vec2 local = fract(value);
+    local = local * local * (3.0 - 2.0 * local);
+
+    float bottomLeft = hash21(cell);
+    float bottomRight = hash21(cell + vec2(1.0, 0.0));
+    float topLeft = hash21(cell + vec2(0.0, 1.0));
+    float topRight = hash21(cell + vec2(1.0, 1.0));
+
+    return mix(
+        mix(bottomLeft, bottomRight, local.x),
+        mix(topLeft, topRight, local.x),
+        local.y
+    );
+}
+
 vec2 directionToSkyUv(vec3 direction) {
     float longitude = atan(direction.z, direction.x) / TWO_PI + 0.5;
     float latitude = asin(clamp(direction.y, -1.0, 1.0)) / PI + 0.5;
@@ -190,17 +270,9 @@ vec3 proceduralSky(vec3 direction) {
         max(0.0, 1.0 - abs(dot(direction, galacticNormal))),
         9.0
     );
-    color += galacticBand * vec3(0.07, 0.045, 0.11);
-
-    vec2 gridCoordinate = uv * vec2(24.0, 12.0);
-    vec2 gridFraction = fract(gridCoordinate);
-    vec2 distanceToEdge = min(gridFraction, 1.0 - gridFraction);
-    float grid = 1.0 - smoothstep(
-        0.0,
-        0.035,
-        min(distanceToEdge.x, distanceToEdge.y)
-    );
-    color += grid * vec3(0.018, 0.055, 0.11);
+    float galacticCloud = noise21(uv * vec2(18.0, 9.0));
+    color += galacticBand * mix(0.45, 1.25, galacticCloud) *
+        vec3(0.07, 0.045, 0.11);
 
     vec2 starCoordinate = uv * vec2(720.0, 360.0);
     vec2 starCell = floor(starCoordinate);
@@ -262,13 +334,20 @@ vec3 accretionDisk(
     );
 
     float azimuth = atan(position.z, position.x);
+    float flowAngle = 0.16 * elapsedTimeSeconds;
+    mat2 flowRotation = mat2(
+        cos(flowAngle), -sin(flowAngle),
+        sin(flowAngle), cos(flowAngle)
+    );
+    vec2 flowPosition = flowRotation * position.xz / rs;
+    float broadNoise = noise21(flowPosition * 1.45);
+    float fineNoise = noise21(
+        flowPosition * 4.8 + vec2(7.3, 2.1)
+    );
     float turbulence =
-        0.72 +
-        0.18 * sin(18.0 * azimuth -
-                   1.8 * elapsedTimeSeconds +
-                   8.0 * radius / rs) +
-        0.10 * sin(41.0 * azimuth +
-                   15.0 * radius / rs);
+        0.55 +
+        0.30 * broadNoise +
+        0.15 * fineNoise;
 
     float innerFade = smoothstep(
         innerRadius,
@@ -280,8 +359,14 @@ vec3 accretionDisk(
         outerRadius,
         radius
     );
+    float spiral = sin(
+        7.0 * azimuth +
+        9.5 * radius / rs -
+        0.75 * elapsedTimeSeconds
+    );
     float ringStructure = 0.78 +
-        0.22 * sin(10.0 * radius / rs + 0.8 * turbulence);
+        0.13 * sin(10.0 * radius / rs) +
+        0.09 * spiral;
 
     float heat = pow(1.0 - radialPosition, 0.55);
 
@@ -357,6 +442,8 @@ void main() {
     vec3 exitDirection = rayDirection;
     vec3 diskPosition = vec3(0.0);
     vec3 diskPhotonDirection = vec3(0.0);
+    vec3 hazeColor = vec3(0.0);
+    float hazeOpacity = 0.0;
     float closestRadius = length(cameraPosition);
     int material = traceGeodesic(
         rayDirection,
@@ -364,6 +451,8 @@ void main() {
         exitDirection,
         diskPosition,
         diskPhotonDirection,
+        hazeColor,
+        hazeOpacity,
         closestRadius
     );
 
@@ -378,6 +467,9 @@ void main() {
             schwarzschildRadius
         );
     }
+
+    color *= 1.0 - 0.42 * hazeOpacity;
+    color += hazeColor;
 
     float vignette = 1.0 - 0.16 * dot(ndc, ndc);
     color *= max(vignette, 0.65);
