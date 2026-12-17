@@ -12,10 +12,8 @@ constexpr float kZoomSpeed = 6.0f;
 constexpr float kMinimumPitch = -1.45f;
 constexpr float kMaximumPitch = 1.45f;
 constexpr float kMinimumDistance = 3.0f;
-constexpr float kMaximumDistance = 30.0f;
+constexpr float kMaximumDistance = 45.0f;
 constexpr float kMaximumDeltaTime = 0.1f;
-constexpr float kInitialPitch = 0.15f;
-constexpr float kInitialDistance = 10.0f;
 }
 
 void OrbitCamera::update(GLFWwindow* window, float deltaTime) {
